@@ -17,3 +17,11 @@ MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "glamira")
 MONGODB_USERNAME = os.getenv("MONGODB_USERNAME", "glamira_pipeline")
 MONGODB_PASSWORD = os.getenv("MONGODB_PASSWORD")
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "10000"))
+IP2LOCATION_DB_PATH = PROJECT_ROOT / os.getenv(
+    "IP2LOCATION_DB_PATH",
+    "data/reference/IP2LOCATION-LITE-DB5.IPV6.BIN",
+)
+IP_LOCATIONS_CSV_PATH = PROJECT_ROOT / os.getenv(
+    "IP_LOCATIONS_CSV_PATH",
+    "data/backup/ip_locations.csv",
+)
