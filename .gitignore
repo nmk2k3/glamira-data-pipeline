@@ -17,6 +17,7 @@ wheels/
 # Data
 data/raw/
 data/sample/
+data/reference/
 
 # Credentials
 credentials/
