@@ -13,6 +13,10 @@ import csv
 
 from glamira_data_pipeline.config import IP_LOCATIONS_CSV_PATH
 
+FAILED_IPS_CSV_PATH = IP_LOCATIONS_CSV_PATH.with_name(
+    "failed_ips.csv"
+)
+
 def iter_unique_ips(collection: Collection) -> Iterator[str]:
     pipeline = [
         {"$match": {"ip": {"$type": "string", "$ne": ""}}},
@@ -63,31 +67,46 @@ def store_ip_locations(
     total_inserted = 0
     total_failed = 0
 
-    for ip in iter_unique_ips(source):
-        total_processed += 1
+    FAILED_IPS_CSV_PATH.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
-        location = lookup_ip(database, ip)
+    with FAILED_IPS_CSV_PATH.open(
+        "w",
+        encoding="utf-8",
+        newline="",
+    ) as file:
+        writer = csv.writer(file)
+        writer.writerow(["ip", "reason"])
 
-        if location is None:
-            total_failed += 1
-            continue
+        for ip in iter_unique_ips(source):
+            total_processed += 1
 
-        batch.append(location)
+            location = lookup_ip(database, ip)
 
-        if len(batch) >= BATCH_SIZE:
+            if location is None:
+                total_failed += 1
+                writer.writerow([ip, get_failure_reason(ip)])
+                continue
+
+            batch.append(location)
+
+            if len(batch) >= BATCH_SIZE:
+                result = target.insert_many(batch)
+                total_inserted += len(result.inserted_ids)
+                batch.clear()
+
+                print(f"Inserted: {total_inserted:,}")
+
+        if batch:
             result = target.insert_many(batch)
             total_inserted += len(result.inserted_ids)
-            batch.clear()
-
-            print(f"Inserted: {total_inserted:,}")
-
-    if batch:
-        result = target.insert_many(batch)
-        total_inserted += len(result.inserted_ids)
 
     print(f"Total processed: {total_processed:,}")
     print(f"Total inserted: {total_inserted:,}")
     print(f"Total failed: {total_failed:,}")
+    print(f"Failed IPs exported: {FAILED_IPS_CSV_PATH}")
 
 def export_csv(collection: Collection) -> None:
     fields = [
@@ -169,6 +188,14 @@ def validate_coverage(collection: Collection) -> None:
         raise RuntimeError("Coverage validation FAILED")
 
     print("Coverage validation PASSED")
+
+def get_failure_reason(ip: str) -> str:
+    try:
+        ip_address(ip)
+    except ValueError:
+        return "INVALID_IP"
+
+    return "LOCATION_NOT_FOUND"
 
 def main() -> None:
     with connect_mongodb() as client:
