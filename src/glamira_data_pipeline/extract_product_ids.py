@@ -23,37 +23,59 @@ PRODUCT_EVENTS = [
 SPECIAL_EVENT = "product_view_all_recommend_clicked"
 
 def iter_products(collection: Collection) -> Iterator[tuple]:
-    # Extract from standard events
-    with collection.find(
-        {"collection": {"$in": PRODUCT_EVENTS}},
-        {
-            "_id": 0,
-            "product_id": 1,
-            "current_url": 1,
-        },
-    ) as cursor:
-        for document in cursor:
-            product_id = document.get("product_id")
-            url = document.get("current_url")
+    queries = [
+        (
+            {"collection": {"$in": PRODUCT_EVENTS}},
+            "product_id",
+            "current_url",
+        ),
+        (
+            {"collection": SPECIAL_EVENT},
+            "viewing_product_id",
+            "referrer_url",
+        ),
+    ]
 
-            if product_id is not None and url:
+    total_read = 0
+    missing_id = 0
+    missing_url = 0
+    missing_both = 0
+
+    for query, id_field, url_field in queries:
+        projection = {
+            "_id": 0,
+            id_field: 1,
+            url_field: 1,
+        }
+
+        with collection.find(query, projection) as cursor:
+            for document in cursor:
+                total_read += 1
+
+                product_id = document.get(id_field)
+                url = document.get(url_field)
+
+                if product_id is None and not url:
+                    missing_both += 1
+                    continue
+
+                if product_id is None:
+                    missing_id += 1
+                    continue
+
+                if not url:
+                    missing_url += 1
+                    continue
+
                 yield product_id, url
 
-    # Extract from special event
-    with collection.find(
-        {"collection": SPECIAL_EVENT},
-        {
-            "_id": 0,
-            "viewing_product_id": 1,
-            "referrer_url": 1,
-        },
-    ) as cursor:
-        for document in cursor:
-            product_id = document.get("viewing_product_id")
-            url = document.get("referrer_url")
+    total_skipped = missing_id + missing_url + missing_both
 
-            if product_id is not None and url:
-                yield product_id, url
+    print(f"Total read: {total_read:,}")
+    print(f"Skipped - Missing product ID: {missing_id:,}")
+    print(f"Skipped - Missing URL: {missing_url:,}")
+    print(f"Skipped - Missing both: {missing_both:,}")
+    print(f"Total skipped: {total_skipped:,}")
 
 def extract_products(collection: Collection) -> set[tuple]:
     products = set()
