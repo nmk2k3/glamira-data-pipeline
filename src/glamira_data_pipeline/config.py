@@ -25,3 +25,7 @@ IP_LOCATIONS_CSV_PATH = PROJECT_ROOT / os.getenv(
     "IP_LOCATIONS_CSV_PATH",
     "data/backup/ip_locations.csv",
 )
+PRODUCT_URLS_CSV_PATH = PROJECT_ROOT / os.getenv(
+    "PRODUCT_URLS_CSV_PATH",
+    "data/intermediate/product_urls.csv",
+)
