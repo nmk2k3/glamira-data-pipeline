@@ -57,9 +57,19 @@ def iter_products(collection: Collection) -> Iterator[tuple]:
 
 def extract_products(collection: Collection) -> set[tuple]:
     products = set()
+    total_processed = 0
 
     for product_id, url in iter_products(collection):
         products.add((product_id, url))
+        total_processed += 1
+
+        if total_processed % 100_000 == 0:
+            print(
+                f"Processed: {total_processed:,} | "
+                f"Unique pairs: {len(products):,}"
+            )
+
+    print(f"Total processed: {total_processed:,}")
 
     return products
 
