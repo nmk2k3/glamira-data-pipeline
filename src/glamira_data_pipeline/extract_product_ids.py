@@ -1,8 +1,13 @@
-from glamira_data_pipeline.config import MONGODB_DATABASE
-from glamira_data_pipeline.load_data_to_mongodb import connect_mongodb
+import csv
 from collections.abc import Iterator
 
 from pymongo.collection import Collection
+
+from glamira_data_pipeline.config import (
+    MONGODB_DATABASE,
+    PRODUCT_URLS_CSV_PATH,
+)
+from glamira_data_pipeline.load_data_to_mongodb import connect_mongodb
 
 PRODUCT_EVENTS = [
     "view_product_detail",
@@ -58,6 +63,20 @@ def extract_products(collection: Collection) -> set[tuple]:
 
     return products
 
+def export_csv(products: set[tuple]) -> None:
+    PRODUCT_URLS_CSV_PATH.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    with PRODUCT_URLS_CSV_PATH.open(
+        "w", encoding="utf-8", newline=""
+    ) as file:
+        writer = csv.writer(file)
+        writer.writerow(["product_id", "url"])
+        writer.writerows(products)
+
+    print(f"CSV exported: {PRODUCT_URLS_CSV_PATH}")
 
 def main() -> None:
     with connect_mongodb() as client:
@@ -75,6 +94,8 @@ def main() -> None:
 
         print(f"Unique product-URL pairs: {len(products):,}")
         print(f"Unique product IDs: {len(unique_product_ids):,}")
+
+        export_csv(products)
 
 
 if __name__ == "__main__":
