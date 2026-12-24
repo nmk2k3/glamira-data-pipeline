@@ -1,7 +1,10 @@
 import csv
 from urllib.parse import urlsplit
 
+import requests
+
 from glamira_data_pipeline.config import PRODUCT_URLS_CSV_PATH
+
 
 GLAMIRA_SUFFIXES = """
 ae africa al at az be bg ca ch cl cn
@@ -19,6 +22,7 @@ ALLOWED_DOMAINS = {
     f"www.glamira.{suffix}"
     for suffix in GLAMIRA_SUFFIXES
 }
+
 
 def load_products() -> dict[str, set[str]]:
     products: dict[str, set[str]] = {}
@@ -72,6 +76,7 @@ def load_products() -> dict[str, set[str]]:
 
     return products
 
+
 def build_product_url(product_id: str, domain: str) -> str:
     if domain not in ALLOWED_DOMAINS:
         raise ValueError(f"Unsupported domain: {domain}")
@@ -80,6 +85,17 @@ def build_product_url(product_id: str, domain: str) -> str:
         raise ValueError(f"Invalid product ID: {product_id}")
 
     return f"https://{domain}/catalog/product/view/id/{product_id}"
+
+
+def fetch_product(url: str) -> requests.Response:
+    response = requests.get(
+        url,
+        timeout=(5, 20),
+        allow_redirects=False,
+    )
+
+    return response
+
 
 def main() -> None:
     products = load_products()
