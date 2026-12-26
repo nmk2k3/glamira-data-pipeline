@@ -11,6 +11,7 @@ from html import unescape
 
 from bs4 import BeautifulSoup
 
+from decimal import Decimal, InvalidOperation
 
 GLAMIRA_SUFFIXES = """
 ae africa al at az be bg ca ch cl cn
@@ -145,6 +146,32 @@ def parse_product(html: str) -> dict:
         "image_url": images[0] if images else None,
     }
 
+def validate_product(product: dict, expected_id: str) -> None:
+    if product.get("product_id") != expected_id:
+        raise ValueError("Product ID mismatch")
+
+    for field in ("product_name", "category"):
+        value = product.get(field)
+
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Missing or invalid {field}")
+
+    price = product.get("price")
+
+    if price is not None:
+        try:
+            amount = Decimal(str(price))
+        except InvalidOperation:
+            raise ValueError("Invalid price") from None
+
+        if not amount.is_finite() or amount < 0:
+            raise ValueError("Invalid price")
+
+        currency = product.get("currency")
+
+        if not isinstance(currency, str) or not currency.strip():
+            raise ValueError("Missing currency")
+        
 def main() -> None:
     products = load_products()
 
