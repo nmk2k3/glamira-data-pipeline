@@ -20,6 +20,7 @@ data/sample/
 data/reference/
 data/backup/
 data/intermediate/
+data/logs/
 
 # Credentials
 credentials/
