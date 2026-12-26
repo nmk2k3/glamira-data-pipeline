@@ -5,6 +5,12 @@ import requests
 
 from glamira_data_pipeline.config import PRODUCT_URLS_CSV_PATH
 
+import json
+import re
+from html import unescape
+
+from bs4 import BeautifulSoup
+
 
 GLAMIRA_SUFFIXES = """
 ae africa al at az be bg ca ch cl cn
@@ -92,6 +98,52 @@ def fetch_product(url: str) -> requests.Response:
 
     return response
 
+def parse_product(html: str) -> dict:
+    soup = BeautifulSoup(html, "html.parser")
+
+    product = None
+
+    for script in soup.select('script[type="application/ld+json"]'):
+        try:
+            data = json.loads(script.get_text())
+        except json.JSONDecodeError:
+            continue
+
+        if not isinstance(data, dict):
+            continue
+
+        candidate = data.get("mainEntity", data)
+
+        if (
+            isinstance(candidate, dict)
+            and candidate.get("@type") == "Product"
+        ):
+            product = candidate
+            break
+
+    if product is None:
+        raise ValueError("Product JSON-LD not found")
+
+    product_id = re.search(
+        r"window\.product\.id\s*=\s*(\d+)", html
+    )
+
+    title = soup.select_one('meta[property="og:title"]')
+    offers = product.get("offers") or {}
+    images = product.get("image") or []
+
+    if isinstance(images, str):
+        images = [images]
+
+    return {
+        "product_id": product_id.group(1) if product_id else None,
+        "product_name": title.get("content") if title else product.get("name"),
+        "category": product.get("category"),
+        "price": offers.get("price"),
+        "currency": offers.get("priceCurrency"),
+        "description": unescape(product.get("description") or ""),
+        "image_url": images[0] if images else None,
+    }
 
 def main() -> None:
     products = load_products()
