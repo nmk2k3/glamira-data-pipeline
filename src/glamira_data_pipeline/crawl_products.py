@@ -12,6 +12,9 @@ from html import unescape
 from bs4 import BeautifulSoup
 
 from decimal import Decimal, InvalidOperation
+import random
+import time
+from datetime import datetime, timezone
 
 GLAMIRA_SUFFIXES = """
 ae africa al at az be bg ca ch cl cn
@@ -91,13 +94,24 @@ def load_products() -> dict[str, set[str]]:
 
 
 def fetch_product(url: str) -> requests.Response:
-    response = requests.get(
-        url,
-        timeout=(5, 20),
-        allow_redirects=False,
-    )
+    try:
+        response = requests.get(
+            url,
+            timeout=(5, 20),
+            allow_redirects=False,
+        )
 
-    return response
+        response.raise_for_status()
+
+        if response.status_code != 200:
+            raise ValueError(
+                f"Unexpected HTTP status: {response.status_code}"
+            )
+
+        return response
+
+    finally:
+        time.sleep(random.uniform(1.5, 4.2))
 
 def parse_product(html: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
@@ -171,6 +185,18 @@ def validate_product(product: dict, expected_id: str) -> None:
 
         if not isinstance(currency, str) or not currency.strip():
             raise ValueError("Missing currency")
+
+def crawl_product(product_id: str, url: str) -> dict:
+    response = fetch_product(url)
+
+    product = parse_product(response.text)
+
+    validate_product(product, product_id)
+
+    product["source_url"] = url
+    product["crawled_at"] = datetime.now(timezone.utc).isoformat()
+
+    return product
         
 def main() -> None:
     products = load_products()
