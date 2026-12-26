@@ -30,6 +30,7 @@ def load_products() -> dict[str, set[str]]:
     total_read = 0
     invalid_urls = 0
     excluded_urls = 0
+    excluded_paths = 0
     excluded_domains = set()
 
     with PRODUCT_URLS_CSV_PATH.open(
@@ -39,26 +40,30 @@ def load_products() -> dict[str, set[str]]:
             total_read += 1
 
             product_id = row["product_id"]
-            domains = products.setdefault(product_id, set())
+            urls = products.setdefault(product_id, set())
 
             try:
                 url = urlsplit(row["url"])
 
                 if url.scheme not in ("http", "https") or not url.hostname:
                     invalid_urls += 1
-                    continue
 
-                domain = url.hostname.rstrip(".")
+                else:
+                    domain = url.hostname.rstrip(".")
 
-                if not domain.startswith("www."):
-                    domain = f"www.{domain}"
+                    if not domain.startswith("www."):
+                        domain = f"www.{domain}"
 
-                if domain not in ALLOWED_DOMAINS:
-                    excluded_urls += 1
-                    excluded_domains.add(domain)
-                    continue
+                    if domain not in ALLOWED_DOMAINS:
+                        excluded_urls += 1
+                        excluded_domains.add(domain)
 
-                domains.add(domain)
+                    elif not url.path.lower().endswith(".html"):
+                        excluded_paths += 1
+
+                    else:
+                        normalized_url = f"https://{domain}{url.path}"
+                        urls.add(normalized_url)
 
             except ValueError:
                 invalid_urls += 1
@@ -73,18 +78,9 @@ def load_products() -> dict[str, set[str]]:
     print(f"Invalid URLs: {invalid_urls:,}")
     print(f"Excluded URLs: {excluded_urls:,}")
     print(f"Excluded domains: {len(excluded_domains):,}")
+    print(f"Excluded paths: {excluded_paths:,}")
 
     return products
-
-
-def build_product_url(product_id: str, domain: str) -> str:
-    if domain not in ALLOWED_DOMAINS:
-        raise ValueError(f"Unsupported domain: {domain}")
-
-    if not product_id.isascii() or not product_id.isdigit():
-        raise ValueError(f"Invalid product ID: {product_id}")
-
-    return f"https://{domain}/catalog/product/view/id/{product_id}"
 
 
 def fetch_product(url: str) -> requests.Response:
@@ -100,23 +96,22 @@ def fetch_product(url: str) -> requests.Response:
 def main() -> None:
     products = load_products()
 
-    all_domains = {
-        domain
-        for domains in products.values()
-        for domain in domains
-    }
-
-    print(f"Unique product IDs: {len(products):,}")
-    print(f"Unique domains: {len(all_domains):,}")
-
-    print(
-        "Products without domains:",
-        sum(not domains for domains in products.values()),
+    total_urls = sum(
+        len(urls) for urls in products.values()
     )
 
-    print("\nDomains:")
-    for domain in sorted(all_domains):
-        print(domain)
+    products_without_urls = sum(
+        not urls for urls in products.values()
+    )
+
+    print(f"Unique product IDs: {len(products):,}")
+    print(f"Unique normalized pairs: {total_urls:,}")
+    print(f"Products without URLs: {products_without_urls:,}")
+
+    print("\nSample URLs for product 99968:")
+
+    for url in sorted(products.get("99968", set()))[:10]:
+        print(url)
 
 
 if __name__ == "__main__":
