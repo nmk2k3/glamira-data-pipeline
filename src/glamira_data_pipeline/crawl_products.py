@@ -248,26 +248,96 @@ def load_completed_ids(path: Path) -> set[str]:
             for row in csv.DictReader(file)
         }
         
-def main() -> None:
+def main(limit: int = 100) -> None:
     products = load_products()
+    completed_ids = load_completed_ids(PRODUCTS_CSV_PATH)
 
-    total_urls = sum(
-        len(urls) for urls in products.values()
-    )
+    attempted = 0
+    success = 0
+    failed = 0
 
-    products_without_urls = sum(
-        not urls for urls in products.values()
-    )
+    started_at = time.perf_counter()
 
-    print(f"Unique product IDs: {len(products):,}")
-    print(f"Unique normalized pairs: {total_urls:,}")
-    print(f"Products without URLs: {products_without_urls:,}")
+    print(f"Total products: {len(products):,}")
+    print(f"Already completed: {len(completed_ids):,}")
+    print(f"Crawl limit: {limit}")
 
-    print("\nSample URLs for product 99968:")
+    for product_id, urls in sorted(products.items()):
+        if attempted >= limit:
+            break
 
-    for url in sorted(products.get("99968", set()))[:10]:
-        print(url)
+        if product_id in completed_ids:
+            continue
+
+        candidates = sorted(
+            url for url in urls
+            if urlsplit(url).hostname == "www.glamira.lt"
+            and urlsplit(url).path.count("/") == 1
+        )
+
+        if not candidates:
+            continue
+
+        url = candidates[0]
+        attempted += 1
+
+        try:
+            product = crawl_product(product_id, url)
+
+        except (
+            requests.RequestException,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as error:
+            failed += 1
+
+            append_csv(
+                FAILED_PRODUCTS_CSV_PATH,
+                FAILED_PRODUCT_FIELDS,
+                {
+                    "product_id": product_id,
+                    "source_url": url,
+                    "reason": str(error),
+                },
+            )
+
+            print(f"Failed: {product_id} | {error}")
+
+            if isinstance(error, requests.HTTPError):
+                response = error.response
+
+                if response is not None:
+                    if response.status_code in (403, 429):
+                        print("Access restricted. Stopping crawl.")
+                        break
+
+        else:
+            append_csv(
+                PRODUCTS_CSV_PATH,
+                PRODUCT_FIELDS,
+                product,
+            )
+
+            completed_ids.add(product_id)
+            success += 1
+
+        if attempted % 10 == 0:
+            print(
+                f"Attempted: {attempted}/{limit} | "
+                f"Success: {success} | "
+                f"Failed: {failed}"
+            )
+
+    elapsed = time.perf_counter() - started_at
+
+    print("\nCrawl completed")
+    print(f"Attempted: {attempted}")
+    print(f"Success: {success}")
+    print(f"Failed: {failed}")
+    print(f"Total completed: {len(completed_ids):,}")
+    print(f"Elapsed: {elapsed:.2f}s")
 
 
 if __name__ == "__main__":
-    main()
+    main()  
