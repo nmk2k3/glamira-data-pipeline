@@ -29,3 +29,12 @@ PRODUCT_URLS_CSV_PATH = PROJECT_ROOT / os.getenv(
     "PRODUCT_URLS_CSV_PATH",
     "data/intermediate/product_urls.csv",
 )
+PRODUCTS_CSV_PATH = PROJECT_ROOT / os.getenv(
+    "PRODUCTS_CSV_PATH",
+    "data/backup/products.csv",
+)
+
+FAILED_PRODUCTS_CSV_PATH = PROJECT_ROOT / os.getenv(
+    "FAILED_PRODUCTS_CSV_PATH",
+    "data/backup/failed_products.csv",
+)

@@ -15,6 +15,13 @@ from decimal import Decimal, InvalidOperation
 import random
 import time
 from datetime import datetime, timezone
+from pathlib import Path
+
+from glamira_data_pipeline.config import (
+    PRODUCT_URLS_CSV_PATH,
+    PRODUCTS_CSV_PATH,
+    FAILED_PRODUCTS_CSV_PATH,
+)
 
 GLAMIRA_SUFFIXES = """
 ae africa al at az be bg ca ch cl cn
@@ -32,6 +39,24 @@ ALLOWED_DOMAINS = {
     f"www.glamira.{suffix}"
     for suffix in GLAMIRA_SUFFIXES
 }
+
+PRODUCT_FIELDS = (
+    "product_id",
+    "product_name",
+    "category",
+    "price",
+    "currency",
+    "description",
+    "image_url",
+    "source_url",
+    "crawled_at",
+)
+
+FAILED_PRODUCT_FIELDS = (
+    "product_id",
+    "source_url",
+    "reason",
+)
 
 
 def load_products() -> dict[str, set[str]]:
@@ -197,6 +222,31 @@ def crawl_product(product_id: str, url: str) -> dict:
     product["crawled_at"] = datetime.now(timezone.utc).isoformat()
 
     return product
+
+def append_csv(
+    path: Path,
+    fieldnames: tuple[str, ...],
+    row: dict,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with path.open("a", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=fieldnames)
+
+        if file.tell() == 0:
+            writer.writeheader()
+
+        writer.writerow(row)
+
+def load_completed_ids(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+
+    with path.open(encoding="utf-8", newline="") as file:
+        return {
+            row["product_id"]
+            for row in csv.DictReader(file)
+        }
         
 def main() -> None:
     products = load_products()
