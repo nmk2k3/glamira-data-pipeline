@@ -19,6 +19,7 @@ data/raw/
 data/sample/
 data/reference/
 data/backup/
+data/intermediate/
 
 # Credentials
 credentials/
