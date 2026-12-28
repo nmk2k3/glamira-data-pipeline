@@ -10,6 +10,7 @@ import re
 import signal
 import threading
 import time
+
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -74,7 +75,6 @@ HOLD_PATH = PRODUCTS_CSV_PATH.with_name("crawl_access_hold.json")
 LOCK_PATH = PRODUCTS_CSV_PATH.with_suffix(".lock")
 
 MAX_RETRIES = 3
-MAX_CANDIDATES = 3
 
 BATCH_SIZE = 500
 BATCH_PAUSE = 3
@@ -85,6 +85,7 @@ TIMEOUT = (5, 20)
 LOGGER = logging.getLogger(__name__)
 
 ID_FALLBACK_DOMAINS: set[str] = set()
+
 
 class CrawlStopped(Exception):
     pass
@@ -112,10 +113,7 @@ def setup_logging() -> None:
 
     handlers = (
         logging.StreamHandler(),
-        logging.FileHandler(
-            LOG_PATH,
-            encoding="utf-8",
-        ),
+        logging.FileHandler(LOG_PATH, encoding="utf-8"),
     )
 
     for handler in handlers:
@@ -136,6 +134,7 @@ def load_products() -> dict[str, set[str]]:
         encoding="utf-8",
         newline="",
     ) as file:
+
         for row in csv.DictReader(file):
             total_read += 1
 
@@ -165,9 +164,7 @@ def load_products() -> dict[str, set[str]]:
                         excluded_paths += 1
 
                     else:
-                        urls.add(
-                            f"https://{domain}{url.path}"
-                        )
+                        urls.add(f"https://{domain}{url.path}")
 
             except ValueError:
                 invalid_urls += 1
@@ -198,14 +195,12 @@ def select_urls(
     urls: set[str],
     domains: tuple[str, ...],
 ) -> list[str]:
+
     groups = {domain: [] for domain in domains}
 
     for url in sorted(
         urls,
-        key=lambda u: (
-            urlsplit(u).path.count("/"),
-            u,
-        ),
+        key=lambda u: (urlsplit(u).path.count("/"), u),
     ):
         host = urlsplit(url).hostname
 
@@ -214,30 +209,23 @@ def select_urls(
 
     candidates = []
 
-    for index in range(MAX_CANDIDATES):
+    max_urls = max(
+        (len(group) for group in groups.values()),
+        default=0,
+    )
+
+    for index in range(max_urls):
         for domain in domains:
             if index < len(groups[domain]):
-                candidates.append(
-                    groups[domain][index]
-                )
-
-        if len(candidates) >= MAX_CANDIDATES:
-            break
-
-    candidates = candidates[:MAX_CANDIDATES]
+                candidates.append(groups[domain][index])
 
     if re.fullmatch(r"[0-9]+", product_id):
-        fallback_domains = [
-            domain
-            for domain in domains
-            if domain in ID_FALLBACK_DOMAINS
-        ]
-
-        for domain in fallback_domains[:MAX_CANDIDATES]:
-            candidates.append(
-                f"https://{domain}"
-                f"/catalog/product/view/id/{product_id}"
-            )
+        for domain in domains:
+            if domain in ID_FALLBACK_DOMAINS:
+                candidates.append(
+                    f"https://{domain}"
+                    f"/catalog/product/view/id/{product_id}"
+                )
 
     return list(dict.fromkeys(candidates))
 
@@ -276,9 +264,7 @@ def parse_product(html: str) -> dict:
         html,
     )
 
-    title = soup.select_one(
-        'meta[property="og:title"]'
-    )
+    title = soup.select_one('meta[property="og:title"]')
 
     offers = product.get("offers") or {}
 
@@ -322,16 +308,19 @@ def validate_product(
     product: dict,
     expected_id: str,
 ) -> None:
+
     if product.get("product_id") != expected_id:
         raise ValueError("Product ID mismatch")
 
-    for field in ("product_name", "category"):
-        value = product.get(field)
+    name = product.get("product_name")
 
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(
-                f"Missing or invalid {field}"
-            )
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Missing or invalid product_name")
+
+    category = product.get("category")
+
+    if not isinstance(category, str) or not category.strip():
+        product["category"] = None
 
     price = product.get("price")
 
@@ -358,6 +347,7 @@ def read_csv(
     path: Path,
     fields: tuple[str, ...],
 ) -> list[dict]:
+
     if not path.exists() or path.stat().st_size == 0:
         return []
 
@@ -374,19 +364,17 @@ def read_csv(
         encoding="utf-8",
         newline="",
     ) as file:
+
         reader = csv.DictReader(file, strict=True)
 
         if reader.fieldnames != list(fields):
-            raise ValueError(
-                f"Unexpected CSV header: {path}"
-            )
+            raise ValueError(f"Unexpected CSV header: {path}")
 
         rows = []
 
         for row in reader:
             if None in row or any(
-                value is None
-                for value in row.values()
+                value is None for value in row.values()
             ):
                 raise ValueError(
                     f"Invalid CSV row at line "
@@ -429,16 +417,15 @@ def append_csv(
     fieldnames: tuple[str, ...],
     row: dict,
 ) -> None:
-    path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
+
+    path.parent.mkdir(parents=True, exist_ok=True)
 
     with path.open(
         "a",
         encoding="utf-8",
         newline="",
     ) as file:
+
         writer = csv.DictWriter(
             file,
             fieldnames=fieldnames,
@@ -459,6 +446,7 @@ def write_status(
     failures,
     candidates,
 ) -> Counter:
+
     temp = STATUS_PATH.with_suffix(".tmp")
     counts = Counter()
 
@@ -467,6 +455,7 @@ def write_status(
         encoding="utf-8",
         newline="",
     ) as file:
+
         writer = csv.DictWriter(
             file,
             fieldnames=(
@@ -514,6 +503,7 @@ def write_status(
 def retry_after_seconds(
     value: str | None,
 ) -> float | None:
+
     if not value:
         return None
 
@@ -525,9 +515,7 @@ def retry_after_seconds(
             date = parsedate_to_datetime(value)
 
             if date.tzinfo is None:
-                date = date.replace(
-                    tzinfo=timezone.utc
-                )
+                date = date.replace(tzinfo=timezone.utc)
 
             return max(
                 0.0,
@@ -545,6 +533,7 @@ def retry_after_seconds(
 
 
 class RobotsRules:
+
     def __init__(
         self,
         text: str,
@@ -598,13 +587,11 @@ class RobotsRules:
                 continue
 
             if key in ("allow", "disallow") and value:
-                pattern = value.rstrip("$")
+                pattern = value.rstrip("$").replace("'", "%27")
 
                 expression = (
                     "^"
-                    + re.escape(pattern).replace(
-                        r"\*", ".*"
-                    )
+                    + re.escape(pattern).replace(r"\*", ".*")
                 )
 
                 if value.endswith("$"):
@@ -616,10 +603,7 @@ class RobotsRules:
                     re.compile(expression),
                 ))
 
-            elif key in (
-                "crawl-delay",
-                "request-rate",
-            ):
+            elif key in ("crawl-delay", "request-rate"):
                 try:
                     if key == "crawl-delay":
                         interval = float(value)
@@ -627,9 +611,7 @@ class RobotsRules:
                     else:
                         count, seconds = value.split("/", 1)
 
-                        interval = (
-                            float(seconds) / float(count)
-                        )
+                        interval = float(seconds) / float(count)
 
                     if 0 < interval < float("inf"):
                         self.interval = max(
@@ -648,7 +630,9 @@ class RobotsRules:
         if parts.query:
             path += "?" + parts.query
 
-        if "%" in path or any(
+        path = path.replace("'", "%27")
+
+        if "%" in path.replace("%27", "") or any(
             part in (".", "..")
             for part in parts.path.split("/")
         ):
@@ -660,19 +644,20 @@ class RobotsRules:
             if regex.search(path)
         ]
 
-        return max(
-            matches,
-            default=(0, True),
-        )[1]
+        return max(matches, default=(0, True))[1]
 
 
 class Crawler:
+
     def __init__(self):
         self.stop = threading.Event()
 
         self.rate_lock = threading.Lock()
         self.robots_lock = threading.Lock()
         self.hold_lock = threading.Lock()
+
+        self.failed_urls = {}
+        self.failed_urls_lock = threading.Lock()
 
         self.next_request = 0.0
         self.interval = MIN_INTERVAL
@@ -689,9 +674,7 @@ class Crawler:
             self.local.session = requests.Session()
 
             with self.rate_lock:
-                self.sessions.append(
-                    self.local.session
-                )
+                self.sessions.append(self.local.session)
 
         return self.local.session
 
@@ -713,15 +696,11 @@ class Crawler:
                         self.stop_reason or "Stopped"
                     )
 
-                delay = (
-                    self.next_request
-                    - time.monotonic()
-                )
+                delay = self.next_request - time.monotonic()
 
                 if delay <= 0:
                     self.next_request = (
-                        time.monotonic()
-                        + self.interval
+                        time.monotonic() + self.interval
                     )
 
                     return
@@ -735,7 +714,7 @@ class Crawler:
                 time.monotonic() + seconds,
             )
 
-    def restrict(self, response):
+    def restrict(self, response, reason=None):
         status = response.status_code
 
         seconds = retry_after_seconds(
@@ -755,10 +734,14 @@ class Crawler:
             else None
         )
 
-        reason = (
-            f"HTTP {status}; Retry-After="
-            f"{response.headers.get('Retry-After', 'not supplied')}"
-        )
+        if reason is None:
+            reason = (
+                f"HTTP {status}; Retry-After="
+                f"{response.headers.get('Retry-After', 'not supplied')}"
+            )
+
+        else:
+            until = None
 
         self.stop_reason = reason
         self.stop.set()
@@ -766,9 +749,7 @@ class Crawler:
         with self.hold_lock:
             existing = (
                 json.loads(
-                    HOLD_PATH.read_text(
-                        encoding="utf-8"
-                    )
+                    HOLD_PATH.read_text(encoding="utf-8")
                 )
                 if HOLD_PATH.exists()
                 else None
@@ -825,6 +806,7 @@ class Crawler:
                 requests.ConnectionError,
                 requests.exceptions.ChunkedEncodingError,
             ) as error:
+
                 if attempt == MAX_RETRIES:
                     raise
 
@@ -847,10 +829,7 @@ class Crawler:
                 response.raise_for_status()
 
             if response.status_code in (
-                500,
-                502,
-                503,
-                504,
+                500, 502, 503, 504,
             ):
                 retry_after = retry_after_seconds(
                     response.headers.get("Retry-After")
@@ -870,8 +849,7 @@ class Crawler:
                     )
 
                     LOGGER.warning(
-                        "Retry %d/%d | %s | "
-                        "HTTP %s | wait=%ss",
+                        "Retry %d/%d | %s | HTTP %s | wait=%ss",
                         attempt + 1,
                         MAX_RETRIES,
                         url,
@@ -886,17 +864,13 @@ class Crawler:
 
             return response
 
-        raise AssertionError(
-            "Unreachable retry state"
-        )
+        raise AssertionError("Unreachable retry state")
 
     def check_robots(self, url):
         host = urlsplit(url).hostname
 
         if host not in ALLOWED_DOMAINS:
-            raise RobotsDenied(
-                "Unsupported storefront"
-            )
+            raise RobotsDenied("Unsupported storefront")
 
         with self.robots_lock:
             if host not in self.robots:
@@ -908,19 +882,17 @@ class Crawler:
                 except requests.RequestException:
                     if not self.stop.is_set():
                         self.stop_reason = (
-                            f"Cannot verify robots.txt "
-                            f"for {host}"
+                            f"Cannot verify robots.txt for {host}"
                         )
 
                         self.stop.set()
 
                     raise
 
+                user_agent = self.session().headers["User-Agent"]
+
                 if response.status_code == 404:
-                    rules = RobotsRules(
-                        "",
-                        self.session().headers["User-Agent"],
-                    )
+                    rules = RobotsRules("", user_agent)
 
                 elif (
                     response.status_code == 200
@@ -931,13 +903,29 @@ class Crawler:
                 ):
                     rules = RobotsRules(
                         response.text,
-                        self.session().headers["User-Agent"],
+                        user_agent,
                     )
+
+                elif response.status_code in (
+                    301, 302, 303, 307, 308,
+                ):
+                    reason = (
+                        f"Cannot verify robots.txt for {host}: "
+                        f"redirect to {response.headers.get('Location')}"
+                    )
+
+                    self.robots[host] = reason
+
+                    LOGGER.warning(
+                        "Storefront skipped | %s",
+                        reason,
+                    )
+
+                    raise RobotsDenied(reason)
 
                 else:
                     self.stop_reason = (
-                        f"Unable to verify robots.txt "
-                        f"for {host}: "
+                        f"Unable to verify robots.txt for {host}: "
                         f"HTTP {response.status_code}"
                     )
 
@@ -960,6 +948,9 @@ class Crawler:
 
             rules = self.robots[host]
 
+            if isinstance(rules, str):
+                raise RobotsDenied(rules)
+
         if not rules.allows(url):
             raise RobotsDenied(
                 "URL not permitted by robots rules"
@@ -977,11 +968,42 @@ class Crawler:
         for hop in range(4):
             self.check_robots(current)
 
+            with self.failed_urls_lock:
+                cached_status = self.failed_urls.get(current)
+
+            if cached_status is not None:
+                raise ValueError(
+                    f"Cached HTTP {cached_status}: {current}"
+                )
+
             response = self.request(current)
+
+            if response.status_code in (404, 410):
+                with self.failed_urls_lock:
+                    self.failed_urls[current] = response.status_code
 
             response.raise_for_status()
 
             if response.status_code == 200:
+                soup = BeautifulSoup(
+                    response.text,
+                    "html.parser",
+                )
+
+                page_text = " ".join(
+                    soup.get_text(" ", strip=True).lower().split()
+                )
+
+                if "powered and protected by privacy" in page_text:
+                    self.restrict(
+                        response,
+                        reason=f"Access protection page: {current}",
+                    )
+
+                    response.close()
+
+                    raise CrawlStopped(self.stop_reason)
+
                 return response
 
             if response.status_code not in (
@@ -1010,8 +1032,7 @@ class Crawler:
                 or parts.netloc != original_host
             ):
                 raise ValueError(
-                    "Redirect outside original "
-                    "HTTPS storefront"
+                    "Redirect outside original HTTPS storefront"
                 )
 
             LOGGER.info(
@@ -1022,19 +1043,19 @@ class Crawler:
 
             current = target
 
-    def crawl_product(
-        self,
-        product_id,
-        url,
-    ):
+    def crawl_product(self, product_id, url):
         response = self.fetch_product(url)
 
         product = parse_product(response.text)
 
-        validate_product(
-            product,
-            product_id,
-        )
+        validate_product(product, product_id)
+
+        if product["category"] is None:
+            LOGGER.warning(
+                "Missing category | %s | %s",
+                product_id,
+                url,
+            )
 
         product["source_url"] = url
 
@@ -1104,6 +1125,7 @@ class Crawler:
                 TypeError,
                 AttributeError,
             ) as error:
+
                 errors.append((url, str(error)))
 
                 LOGGER.warning(
@@ -1131,9 +1153,7 @@ def verify_access_hold():
         return
 
     hold = json.loads(
-        HOLD_PATH.read_text(
-            encoding="utf-8"
-        )
+        HOLD_PATH.read_text(encoding="utf-8")
     )
 
     until = hold["until"]
@@ -1185,7 +1205,11 @@ def run(
         )
 
     candidates = {
-        product_id: select_urls(product_id, urls, domains)
+        product_id: select_urls(
+            product_id,
+            urls,
+            domains,
+        )
         for product_id, urls in products.items()
     }
 
@@ -1217,20 +1241,11 @@ def run(
     previous_handlers = {}
 
     def stop_handler(signum, frame):
-        crawler.stop_reason = (
-            "Interrupted by user"
-        )
-
+        crawler.stop_reason = "Interrupted by user"
         crawler.stop.set()
 
-    if (
-        threading.current_thread()
-        is threading.main_thread()
-    ):
-        for sig in (
-            signal.SIGINT,
-            signal.SIGTERM,
-        ):
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGINT, signal.SIGTERM):
             previous_handlers[sig] = signal.signal(
                 sig,
                 stop_handler,
@@ -1246,6 +1261,7 @@ def run(
         with ThreadPoolExecutor(
             max_workers=workers,
         ) as executor:
+
             for offset in range(
                 0,
                 len(pending),
@@ -1254,9 +1270,7 @@ def run(
                 if crawler.stop.is_set():
                     break
 
-                batch = pending[
-                    offset:offset + BATCH_SIZE
-                ]
+                batch = pending[offset:offset + BATCH_SIZE]
 
                 futures = {
                     executor.submit(
@@ -1283,9 +1297,7 @@ def run(
                                 row,
                             )
 
-                            completed.add(
-                                row["product_id"]
-                            )
+                            completed.add(row["product_id"])
 
                             success += 1
 
@@ -1296,9 +1308,7 @@ def run(
                                 row,
                             )
 
-                            failures[
-                                row["product_id"]
-                            ] = row["reason"]
+                            failures[row["product_id"]] = row["reason"]
 
                             failed += 1
 
@@ -1330,9 +1340,7 @@ def run(
                 )
 
                 if offset + BATCH_SIZE < len(pending):
-                    crawler.stop.wait(
-                        BATCH_PAUSE
-                    )
+                    crawler.stop.wait(BATCH_PAUSE)
 
     finally:
         crawler.stop.set()
@@ -1397,13 +1405,11 @@ def main(
     domains: tuple[str, ...] = (DEFAULT_DOMAIN,),
     retry_failed: bool = False,
 ) -> int:
+
     if (
         workers < 1
         or workers > 4
-        or (
-            limit is not None
-            and limit < 1
-        )
+        or (limit is not None and limit < 1)
     ):
         raise ValueError(
             "workers must be 1–4; "
@@ -1414,9 +1420,7 @@ def main(
         domain not in ALLOWED_DOMAINS
         for domain in domains
     ):
-        raise ValueError(
-            "Invalid storefront selection"
-        )
+        raise ValueError("Invalid storefront selection")
 
     LOCK_PATH.parent.mkdir(
         parents=True,
@@ -1432,8 +1436,7 @@ def main(
 
         except BlockingIOError:
             raise SystemExit(
-                "Another crawler process "
-                "is already running"
+                "Another crawler process is already running"
             ) from None
 
         setup_logging()
