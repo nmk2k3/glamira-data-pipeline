@@ -824,9 +824,33 @@ class Crawler:
                 self.wait(delay)
                 continue
 
-            if response.status_code in (401, 403, 429):
+            if response.status_code in (401, 403):
                 self.restrict(response)
                 response.raise_for_status()
+
+            if response.status_code == 429:
+                seconds = retry_after_seconds(
+                    response.headers.get("Retry-After")
+                )
+
+                delay = max(
+                    60,
+                    seconds if seconds is not None else 3600,
+                )
+
+                self.pause_requests(delay)
+
+                LOGGER.warning(
+                    "Rate limited | %s | cooldown=%ss",
+                    url,
+                    delay,
+                )
+
+                if attempt == MAX_RETRIES:
+                    response.raise_for_status()
+
+                response.close()
+                continue
 
             if response.status_code in (
                 500, 502, 503, 504,
@@ -836,9 +860,6 @@ class Crawler:
                 )
 
                 if retry_after is not None:
-                    if retry_after > 120:
-                        self.restrict(response)
-                        response.raise_for_status()
 
                     self.pause_requests(retry_after)
 
@@ -879,15 +900,23 @@ class Crawler:
                         f"https://{host}/robots.txt"
                     )
 
-                except requests.RequestException:
-                    if not self.stop.is_set():
-                        self.stop_reason = (
-                            f"Cannot verify robots.txt for {host}"
-                        )
+                except requests.RequestException as error:
+                    if self.stop.is_set():
+                        raise CrawlStopped(self.stop_reason) from error
 
-                        self.stop.set()
+                    reason = (
+                        f"Cannot verify robots.txt for {host}: "
+                        f"{error}"
+                    )
 
-                    raise
+                    self.robots[host] = reason
+
+                    LOGGER.warning(
+                        "Storefront skipped | %s",
+                        reason,
+                    )
+
+                    raise RobotsDenied(reason) from error
 
                 user_agent = self.session().headers["User-Agent"]
 
@@ -1118,6 +1147,14 @@ class Crawler:
 
             except requests.RequestException as error:
                 errors.append((url, str(error)))
+
+                LOGGER.warning(
+                    "Request failed | %s | %s | %s",
+                    product_id,
+                    url,
+                    error,
+                )
+
                 break
 
             except (
