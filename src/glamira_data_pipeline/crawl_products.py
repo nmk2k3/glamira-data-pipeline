@@ -91,6 +91,10 @@ class CrawlStopped(Exception):
     pass
 
 
+class AccessRestricted(CrawlStopped):
+    """A request was explicitly denied by the remote service."""
+
+
 class RobotsDenied(ValueError):
     pass
 
@@ -790,6 +794,8 @@ class Crawler:
 
         for attempt in range(MAX_RETRIES + 1):
             self.acquire_rate_slot()
+            if self.stop.is_set():
+                raise CrawlStopped(self.stop_reason or "Stopped")
 
             try:
                 response = session.get(
@@ -825,8 +831,15 @@ class Crawler:
                 continue
 
             if response.status_code in (401, 403):
-                self.restrict(response)
-                response.raise_for_status()
+                try:
+                    self.restrict(
+                        response,
+                        reason=f"HTTP {response.status_code}: {url}",
+                    )
+                finally:
+                    response.close()
+
+                raise AccessRestricted(self.stop_reason)
 
             if response.status_code == 429:
                 seconds = retry_after_seconds(
@@ -847,7 +860,10 @@ class Crawler:
                 )
 
                 if attempt == MAX_RETRIES:
-                    response.raise_for_status()
+                    try:
+                        response.raise_for_status()
+                    finally:
+                        response.close()
 
                 response.close()
                 continue
@@ -860,7 +876,6 @@ class Crawler:
                 )
 
                 if retry_after is not None:
-
                     self.pause_requests(retry_after)
 
                 if attempt < MAX_RETRIES:
@@ -918,49 +933,39 @@ class Crawler:
 
                     raise RobotsDenied(reason) from error
 
-                user_agent = self.session().headers["User-Agent"]
-
-                if response.status_code == 404:
-                    rules = RobotsRules("", user_agent)
-
-                elif (
-                    response.status_code == 200
-                    and "html" not in response.headers.get(
-                        "Content-Type", ""
-                    ).lower()
-                    and not response.text.lstrip().startswith("<")
-                ):
-                    rules = RobotsRules(
-                        response.text,
-                        user_agent,
+                try:
+                    self.check_access_page(
+                        response, f"https://{host}/robots.txt"
                     )
+                    user_agent = self.session().headers["User-Agent"]
 
-                elif response.status_code in (
-                    301, 302, 303, 307, 308,
-                ):
-                    reason = (
-                        f"Cannot verify robots.txt for {host}: "
-                        f"redirect to {response.headers.get('Location')}"
-                    )
+                    if response.status_code == 404:
+                        rules = RobotsRules("", user_agent)
 
-                    self.robots[host] = reason
+                    elif (
+                        response.status_code == 200
+                        and "html" not in response.headers.get(
+                            "Content-Type", ""
+                        ).lower()
+                        and not response.text.lstrip().startswith("<")
+                    ):
+                        rules = RobotsRules(response.text, user_agent)
 
-                    LOGGER.warning(
-                        "Storefront skipped | %s",
-                        reason,
-                    )
+                    else:
+                        reason = (
+                            f"Cannot verify robots.txt for {host}: "
+                            f"HTTP {response.status_code}"
+                        )
+                        if response.is_redirect:
+                            reason += (
+                                f"; redirect to {response.headers.get('Location')}"
+                            )
 
-                    raise RobotsDenied(reason)
-
-                else:
-                    self.stop_reason = (
-                        f"Unable to verify robots.txt for {host}: "
-                        f"HTTP {response.status_code}"
-                    )
-
-                    self.stop.set()
-
-                    raise RobotsDenied(self.stop_reason)
+                        self.robots[host] = reason
+                        LOGGER.warning("Storefront skipped | %s", reason)
+                        raise RobotsDenied(reason)
+                finally:
+                    response.close()
 
                 self.robots[host] = rules
 
@@ -984,6 +989,20 @@ class Crawler:
             raise RobotsDenied(
                 "URL not permitted by robots rules"
             )
+
+    def check_access_page(self, response, url):
+        """Distinguish an access challenge from missing product data."""
+        if response.status_code != 200:
+            return
+
+        soup = BeautifulSoup(response.text, "html.parser")
+        page_text = " ".join(
+            soup.get_text(" ", strip=True).lower().split()
+        )
+
+        if "powered and protected by privacy" in page_text:
+            self.restrict(response, reason=f"Access protection page: {url}")
+            raise AccessRestricted(self.stop_reason)
 
     def fetch_product(self, url):
         original_host = urlsplit(url).netloc
@@ -1011,28 +1030,18 @@ class Crawler:
                 with self.failed_urls_lock:
                     self.failed_urls[current] = response.status_code
 
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except requests.HTTPError:
+                response.close()
+                raise
 
             if response.status_code == 200:
-                soup = BeautifulSoup(
-                    response.text,
-                    "html.parser",
-                )
-
-                page_text = " ".join(
-                    soup.get_text(" ", strip=True).lower().split()
-                )
-
-                if "powered and protected by privacy" in page_text:
-                    self.restrict(
-                        response,
-                        reason=f"Access protection page: {current}",
-                    )
-
+                try:
+                    self.check_access_page(response, current)
+                except BaseException:
                     response.close()
-
-                    raise CrawlStopped(self.stop_reason)
-
+                    raise
                 return response
 
             if response.status_code not in (
@@ -1075,7 +1084,10 @@ class Crawler:
     def crawl_product(self, product_id, url):
         response = self.fetch_product(url)
 
-        product = parse_product(response.text)
+        try:
+            product = parse_product(response.text)
+        finally:
+            response.close()
 
         validate_product(product, product_id)
 
@@ -1107,6 +1119,14 @@ class Crawler:
                     url,
                 )
 
+            except AccessRestricted as error:
+                errors.append((url, str(error)))
+                LOGGER.warning(
+                    "Access restricted product | %s | %s | %s",
+                    product_id, url, error,
+                )
+                break
+
             except CrawlStopped:
                 return "aborted", None
 
@@ -1121,7 +1141,7 @@ class Crawler:
                 )
 
                 if self.stop.is_set():
-                    break
+                    return "aborted", None
 
             except requests.HTTPError as error:
                 status = (
